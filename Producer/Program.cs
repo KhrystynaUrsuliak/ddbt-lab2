@@ -28,7 +28,8 @@ var options = new DbContextOptionsBuilder<InstrumentDbContext>()
 const string topic = "instruments";
 var kafkaConfig = new ProducerConfig
 {
-    BootstrapServers = "localhost:9092",
+    BootstrapServers = "127.0.0.1:9092",
+    BrokerAddressFamily = BrokerAddressFamily.V4,
     Acks = Acks.All,
     EnableIdempotence = true,
     MessageTimeoutMs = 10000

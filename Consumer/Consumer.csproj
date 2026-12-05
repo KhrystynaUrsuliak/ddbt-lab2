@@ -5,4 +5,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Confluent.Kafka" Version="2.16.0" />
+    <PackageReference Include="MongoDB.Driver" Version="3.14.1" />
+    <Compile Include="../Shared/LocalSettings.cs" Link="Configuration/LocalSettings.cs" />
+  </ItemGroup>
 </Project>

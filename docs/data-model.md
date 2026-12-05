@@ -19,13 +19,13 @@ Table: instruments
 
 The database assigns updated_at on insert and refreshes it through a trigger
 on update. A composite index supports ordered polling by timestamp and ID.
-The index is not a guarantee of transaction commit ordering; polling and
-checkpoint semantics will be addressed during Producer implementation.
+Producer uses a per-ID in-memory checkpoint instead of a global timestamp
+watermark. See [producer-polling.md](producer-polling.md).
 
 ## Kafka
 
 Topic: instruments
-Key: SQL id (integer)
+Key: SQL id (integer, four-byte big-endian Kafka integer serializer)
 Value: UTF-8 JSON, for example (illustrative values):
 
 ```json
@@ -58,10 +58,11 @@ Collection: instruments
 }
 ```
 
-The SQL primary key becomes MongoDB's _id. Consumer will upsert by _id.
-Repeated processing of the same message must not create additional documents.
-The Consumer must not acknowledge successful processing until its MongoDB
-write succeeds.
+The SQL primary key becomes MongoDB's _id. Consumer performs ReplaceOne
+with IsUpsert enabled and commits the Kafka offset only after an acknowledged
+MongoDB write. Replaying the same message cannot create another document with
+the same _id. MongoDB BSON dates have millisecond precision; PostgreSQL has
+microsecond precision. Verification compares timestamps at millisecond precision.
 
 ## Scope and assumptions
 
