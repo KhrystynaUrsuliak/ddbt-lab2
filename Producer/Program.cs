@@ -2,8 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Producer.Data;
 
-Console.WriteLine("Producer started.");
-
 var password = Environment.GetEnvironmentVariable("POSTGRES_PASSWORD");
 if (string.IsNullOrEmpty(password))
 {
@@ -24,26 +22,70 @@ var options = new DbContextOptionsBuilder<InstrumentDbContext>()
     .UseNpgsql(connectionString)
     .Options;
 
+var lastProcessed = new Dictionary<int, DateTime>();
+var pollingInterval = TimeSpan.FromSeconds(5);
+
+using var shutdown = new CancellationTokenSource();
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = true;
+    shutdown.Cancel();
+};
+
+Console.WriteLine("Producer started. Polling every 5 seconds. Press Ctrl+C to stop.");
+
 try
 {
-    await using var db = new InstrumentDbContext(options);
-
-    var instruments = await db.Instruments
-        .AsNoTracking()
-        .OrderBy(x => x.Id)
-        .ToListAsync();
-
-    Console.WriteLine($"PostgreSQL connection successful. Records: {instruments.Count}");
-    foreach (var instrument in instruments)
+    while (!shutdown.IsCancellationRequested)
     {
-        Console.WriteLine(
-            $"{instrument.Id} | {instrument.Isin} | {instrument.Name} | " +
-            $"{instrument.InstrumentType} | {instrument.Currency} | {instrument.UpdatedAt:O}");
+        try
+        {
+            await using var db = new InstrumentDbContext(options);
+
+            var instruments = await db.Instruments
+                .AsNoTracking()
+                .OrderBy(x => x.UpdatedAt)
+                .ThenBy(x => x.Id)
+                .ToListAsync(shutdown.Token);
+
+            int changes = 0;
+
+            foreach (var instrument in instruments)
+            {
+                shutdown.Token.ThrowIfCancellationRequested();
+
+                bool known = lastProcessed.TryGetValue(instrument.Id, out var previousUpdatedAt);
+                if (known && previousUpdatedAt == instrument.UpdatedAt)
+                    continue;
+
+                string operation = known ? "UPDATE" : "NEW";
+                Console.WriteLine(
+                    $"[{operation}] {instrument.Id} | {instrument.Isin} | {instrument.Name} | " +
+                    $"{instrument.InstrumentType} | {instrument.Currency} | {instrument.UpdatedAt:O}");
+
+                // In the next stage, mark a record only after Kafka confirms delivery.
+                lastProcessed[instrument.Id] = instrument.UpdatedAt;
+                changes++;
+            }
+
+            Console.WriteLine($"Poll complete. Read: {instruments.Count}; changes: {changes}.");
+        }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Polling failed: {ex.Message}. Retrying in 5 seconds.");
+        }
+
+        await Task.Delay(pollingInterval, shutdown.Token);
     }
-    return 0;
 }
-catch (Exception ex)
+catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
 {
-    Console.Error.WriteLine($"Producer failed to read PostgreSQL: {ex.Message}");
-    return 1;
+    // Normal shutdown requested by the user.
 }
+
+Console.WriteLine("Producer stopped.");
+return 0;
