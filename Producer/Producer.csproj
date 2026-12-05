@@ -7,5 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <PackageReference Include="Confluent.Kafka" Version="2.16.0" />
+    <Compile Include="../Shared/LocalSettings.cs" Link="Configuration/LocalSettings.cs" />
   </ItemGroup>
 </Project>

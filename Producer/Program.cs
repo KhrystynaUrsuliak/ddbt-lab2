@@ -1,11 +1,14 @@
+using System.Text.Json;
+using Confluent.Kafka;
+using DdbtLab2.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Producer.Data;
 
-var password = Environment.GetEnvironmentVariable("POSTGRES_PASSWORD");
+var password = LocalSettings.Get("POSTGRES_PASSWORD");
 if (string.IsNullOrEmpty(password))
 {
-    Console.Error.WriteLine("Set POSTGRES_PASSWORD in the local terminal before starting Producer.");
+    Console.Error.WriteLine("Set POSTGRES_PASSWORD in .env or the local environment.");
     return 1;
 }
 
@@ -22,6 +25,21 @@ var options = new DbContextOptionsBuilder<InstrumentDbContext>()
     .UseNpgsql(connectionString)
     .Options;
 
+const string topic = "instruments";
+var kafkaConfig = new ProducerConfig
+{
+    BootstrapServers = "localhost:9092",
+    Acks = Acks.All,
+    EnableIdempotence = true,
+    MessageTimeoutMs = 10000
+};
+
+using var producer = new ProducerBuilder<int, string>(kafkaConfig).Build();
+var jsonOptions = new JsonSerializerOptions
+{
+    PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+};
+
 var lastProcessed = new Dictionary<int, DateTime>();
 var pollingInterval = TimeSpan.FromSeconds(5);
 
@@ -33,6 +51,7 @@ Console.CancelKeyPress += (_, e) =>
 };
 
 Console.WriteLine("Producer started. Polling every 5 seconds. Press Ctrl+C to stop.");
+Console.WriteLine($"Kafka topic: {topic}");
 
 try
 {
@@ -59,16 +78,32 @@ try
                     continue;
 
                 string operation = known ? "UPDATE" : "NEW";
-                Console.WriteLine(
-                    $"[{operation}] {instrument.Id} | {instrument.Isin} | {instrument.Name} | " +
-                    $"{instrument.InstrumentType} | {instrument.Currency} | {instrument.UpdatedAt:O}");
+                string json = JsonSerializer.Serialize(instrument, jsonOptions);
 
-                // In the next stage, mark a record only after Kafka confirms delivery.
+                var result = await producer.ProduceAsync(
+                    topic,
+                    new Message<int, string>
+                    {
+                        Key = instrument.Id,
+                        Value = json
+                    },
+                    shutdown.Token);
+
+                if (result.Status != PersistenceStatus.Persisted)
+                    throw new InvalidOperationException("Kafka did not confirm persistence.");
+
+                // Only remember a record after Kafka confirms successful delivery.
                 lastProcessed[instrument.Id] = instrument.UpdatedAt;
                 changes++;
+
+                Console.WriteLine(
+                    $"[{operation}] Published key={instrument.Id}, " +
+                    $"partition={result.Partition.Value}, offset={result.Offset.Value}");
+                Console.WriteLine(json);
             }
 
-            Console.WriteLine($"Poll complete. Read: {instruments.Count}; changes: {changes}.");
+            if (changes > 0)
+                Console.WriteLine($"Poll complete. Read: {instruments.Count}; published: {changes}.");
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
@@ -76,7 +111,7 @@ try
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"Polling failed: {ex.Message}. Retrying in 5 seconds.");
+            Console.Error.WriteLine($"Polling/publishing failed: {ex.Message}. Retrying in 5 seconds.");
         }
 
         await Task.Delay(pollingInterval, shutdown.Token);
