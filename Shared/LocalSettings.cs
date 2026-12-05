@@ -4,7 +4,6 @@ internal static class LocalSettings
 {
     public static string? Get(string key)
     {
-        // Explicit environment variables take precedence.
         var value = Environment.GetEnvironmentVariable(key);
         if (!string.IsNullOrEmpty(value))
             return value;
@@ -15,7 +14,6 @@ internal static class LocalSettings
                  directory is not null;
                  directory = directory.Parent)
             {
-                // Only read a .env file belonging to this lab solution.
                 if (!File.Exists(Path.Combine(directory.FullName, "DdbtLab2.slnx")))
                     continue;
 

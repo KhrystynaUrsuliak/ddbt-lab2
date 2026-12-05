@@ -1,4 +1,3 @@
--- Safe to run repeatedly; existing rows and their timestamps are not changed.
 INSERT INTO instruments (isin, name, instrument_type, currency)
 VALUES
     ('US0378331005', 'Apple Inc.', 'EQUITY', 'USD'),

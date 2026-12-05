@@ -120,7 +120,6 @@ try
 }
 catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
 {
-    // Normal shutdown requested by the user.
 }
 
 Console.WriteLine("Producer stopped.");
